@@ -161,7 +161,7 @@ export default function Pakowanie() {
     const today=now.toISOString().slice(0,10)
 
     const orderId = stockMode ? null : order.id
-    const { data: op, error: e1 } = await supabase.from('packing_operations').insert({ order_id:orderId, packing_date:today, packed_by:packedBy||profile?.full_name||null, total_packed_kg:mass, pack_number:packNo, lot_code:lot }).select().single()
+    const { data: op, error: e1 } = await supabase.from('packing_operations').insert({ order_id:orderId, packing_date:today, packed_by:profile?.id||null, total_packed_kg:mass, pack_number:packNo, lot_code:lot }).select().single()
     if (e1) { setError(e1.message); setSaving(false); return }
     await supabase.from('packing_consumed').insert({ packing_operation_id:op.id, source_finished_good_id:bigbag.id, quantity_kg:mass })
     await supabase.from('finished_goods').insert({ production_batch_id:bigbag.production_batch_id, order_id:orderId, received_date:today, quantity_kg:mass, form:'spakowane', unit_type:'worek', unit_weight_kg:gramatura, unit_count:u, pallets:plan.pallets||null, bags_per_pallet:upp||null, packing_operation_id:op.id, lot_code:lot, created_by:profile?.id })
