@@ -250,7 +250,7 @@ export default function Produkcja() {
     }).join('')
     const html=`<!DOCTYPE html><html lang="pl"><head><meta charset="UTF-8"><title>Zlecenie ${po.lot_number}</title><style>*{box-sizing:border-box;margin:0;padding:0}body{font-family:Arial,sans-serif;font-size:11px;padding:16px}.header{display:flex;justify-content:space-between;border-bottom:2px solid #0F6E56;padding-bottom:10px;margin-bottom:10px}.company{font-size:16px;font-weight:bold;color:#0F6E56}.lot{font-size:14px;font-weight:bold;color:#0F6E56}table{width:100%;border-collapse:collapse;margin-bottom:8px}th{background:#F1EFE8;font-size:9px;text-transform:uppercase;padding:4px 6px;border:1px solid #D3D1C7;text-align:left}td{padding:4px 6px;border:1px solid #D3D1C7;font-size:10px}.wsad td{background:#E1F5EE;font-weight:bold}.bb-h{font-weight:bold;margin:8px 0 4px;font-size:12px}.sig-grid{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:16px;margin-top:20px}.sl{border-bottom:1.5px solid #333;margin-top:28px;margin-bottom:4px}.sn{font-size:9px;color:#888}@media print{@page{margin:10mm;size:A4}}</style></head><body>
 <div class="header"><div><div class="company">InstantMix Pro</div><div style="font-weight:bold;margin-top:3px">Zlecenie produkcji — karta dozowania</div><div class="lot" style="margin-top:3px">${po.lot_number}</div></div>
-<div style="text-align:right;font-size:10px;color:#555"><div>Produkt: <b>${po.recipes?.code} — ${po.recipes?.name}</b></div><div>Masa plan.: <b>${parseFloat(po.quantity_kg).toFixed(3)} kg</b></div><div>Data druku: ${new Date().toLocaleDateString('pl-PL')}</div></div></div>
+<div style="text-align:right;font-size:10px;color:#555"><div>Produkt: <b>${po.recipes?.code} — ${po.recipes?.name}${po.recipes?.version?` (${po.recipes.version})`:''}</b></div><div>Masa plan.: <b>${parseFloat(po.quantity_kg).toFixed(3)} kg</b></div><div>Data druku: ${new Date().toLocaleDateString('pl-PL')}</div></div></div>
 ${bbBlocks}
 <div class="sig-grid"><div><div class="sn">PLANISTA — plan</div><div class="sl"></div><div class="sn">${po.planned_by||'podpis · data'}</div></div><div><div class="sn">MAGAZYNIER — pobranie</div><div class="sl"></div><div class="sn">${po.picked_by||'podpis · data'}</div></div><div><div class="sn">OPERATOR — wykonanie</div><div class="sl"></div><div class="sn">${po.operator||'podpis · data'}</div></div><div><div class="sn">PLANISTA — akceptacja</div><div class="sl"></div><div class="sn">${po.accepted_by||'podpis · data'}</div></div></div>
 <script>window.onload=function(){window.print()}</script></body></html>`
@@ -274,7 +274,7 @@ ${bbBlocks}
     const packRows=(d.packed||[]).map(b=>`<tr><td style="font-family:monospace">${b.packing_operations?.pack_number||'—'}</td><td style="font-family:monospace">${b.lot_code||'—'}</td><td>${b.orders?.order_number||'—'}</td><td style="text-align:right">${b.unit_count||0} szt · ${parseFloat(b.quantity_kg||0).toFixed(3)} kg</td><td>${b.packing_operations?.packing_date||'—'}</td></tr>`).join('')||'<tr><td colspan=5 style="color:#888">brak</td></tr>'
     const html=`<!DOCTYPE html><html lang="pl"><head><meta charset="UTF-8"><title>Identyfikowalność ${p.lot_number}</title><style>*{box-sizing:border-box;margin:0;padding:0}body{font-family:Arial,sans-serif;font-size:11px;padding:16px;color:#1a1a18}.header{display:flex;justify-content:space-between;border-bottom:2px solid #0F6E56;padding-bottom:10px;margin-bottom:12px}.company{font-size:16px;font-weight:bold;color:#0F6E56}.lot{font-size:14px;font-weight:bold;color:#0F6E56}h3{font-size:12px;margin:12px 0 4px;color:#0F6E56}table{width:100%;border-collapse:collapse;margin-bottom:6px}th{background:#F1EFE8;font-size:9px;text-transform:uppercase;padding:4px 6px;border:1px solid #D3D1C7;text-align:left}td{padding:4px 6px;border:1px solid #D3D1C7;font-size:10px}.w td{background:#E1F5EE;font-weight:bold}@media print{@page{margin:10mm;size:A4}}</style></head><body>
 <div class="header"><div><div class="company">InstantMix Pro</div><div style="font-weight:bold;margin-top:3px">Karta identyfikowalności (IFS)</div><div class="lot" style="margin-top:3px">${p.lot_number}</div></div>
-<div style="text-align:right;font-size:10px;color:#555"><div>Produkt: <b>${p.recipes?.code||''} — ${p.recipes?.name||''}</b></div><div>Masa: <b>${parseFloat(p.quantity_kg||0).toFixed(3)} kg</b></div><div>Data produkcji: ${pdate(p)}</div><div>Data druku: ${new Date().toLocaleDateString('pl-PL')}</div></div></div>
+<div style="text-align:right;font-size:10px;color:#555"><div>Produkt: <b>${p.recipes?.code||''} — ${p.recipes?.name||''}${p.recipes?.version?` (${p.recipes.version})`:''}</b></div><div>Masa: <b>${parseFloat(p.quantity_kg||0).toFixed(3)} kg</b></div><div>Data produkcji: ${pdate(p)}</div><div>Data druku: ${new Date().toLocaleDateString('pl-PL')}</div></div></div>
 <h3>1. Surowce (wejście)</h3><table><thead><tr><th>Kod</th><th>Składnik</th><th>Nr partii dostawy</th><th>Dostawca</th><th>Ważny do</th><th style="text-align:right">Zużyto (kg)</th></tr></thead><tbody>${wsadRows}</tbody></table>
 <h3>2. Półprodukt — bigbagi (LOT)</h3><table><thead><tr><th>Kod bigbaga</th><th>LOT</th><th style="text-align:right">Masa</th></tr></thead><tbody>${luzRows}</tbody></table>
 <h3>3. Wyrób gotowy — pakowanie (LOT)</h3><table><thead><tr><th>Nr pakowania</th><th>LOT wyrobu</th><th>Zlecenie sprzedaży</th><th style="text-align:right">Ilość</th><th>Data</th></tr></thead><tbody>${packRows}</tbody></table>
@@ -316,7 +316,7 @@ ${bbBlocks}
             {list.map(po=>{ const step=NEXT[po.prod_stage]; return (
               <tr key={po.id}>
                 <td><span className="lot">{po.lot_number}</span></td>
-                <td style={{fontSize:12,fontWeight:500}}>{po.recipes?.code} — {po.recipes?.name}</td>
+                <td style={{fontSize:12,fontWeight:500}}>{po.recipes?.code} — {po.recipes?.name}{po.recipes?.version ? <span className="muted" style={{fontWeight:400}}> ({po.recipes.version})</span> : ''}</td>
                 <td style={{textAlign:'center'}}>{po.production_wsady?.length||0}</td>
                 <td style={{textAlign:'center'}}>{bbCountOf(po)}</td>
                 <td style={{textAlign:'right',fontWeight:600}}>{fmt(po.quantity_kg)} kg</td>
@@ -385,7 +385,7 @@ ${bbBlocks}
                   <tr>
                     <td style={{textAlign:'center'}}><button onClick={()=>toggle(p.id)} style={{background:'none',border:'none',cursor:'pointer',color:'#5F5E5A'}}>{expanded===p.id?'▲':'▼'}</button></td>
                     <td><span className="lot">{p.lot_number}</span></td>
-                    <td style={{fontSize:12,fontWeight:500}}>{p.recipes?.code} — {p.recipes?.name}</td>
+                    <td style={{fontSize:12,fontWeight:500}}>{p.recipes?.code} — {p.recipes?.name}{p.recipes?.version ? <span className="muted" style={{fontWeight:400}}> ({p.recipes.version})</span> : ''}</td>
                     <td style={{fontSize:12}}>{p.client||'—'}</td>
                     <td style={{textAlign:'right',fontWeight:600}}>{fmt(p.quantity_kg)} kg</td>
                     <td className="muted" style={{fontSize:12}}>{pdate(p)}</td>
@@ -459,7 +459,7 @@ ${bbBlocks}
             <>
               <div className="modal-title">{step.label} — {modal.order.lot_number}</div>
               <div style={{background:'#F1EFE8',borderRadius:8,padding:10,marginBottom:10,fontSize:13}}>
-                {modal.order.recipes?.code} — {modal.order.recipes?.name} · {fmt(modal.order.quantity_kg)} kg
+                {modal.order.recipes?.code} — {modal.order.recipes?.name}{modal.order.recipes?.version ? ` (${modal.order.recipes.version})` : ''} · {fmt(modal.order.quantity_kg)} kg
                 {modal.from==='pobrana' && <div className="muted" style={{fontSize:11,marginTop:4}}>Po potwierdzeniu powstaną bigbagi z numerami LOT jako luz w Magazynie WG.</div>}
               </div>
               {error && <div className="err-box">{error}</div>}
