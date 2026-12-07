@@ -109,7 +109,7 @@ export default function Pakowanie() {
   const plan = needs(u)
 
   // pula partii opakowań
-  const pkgByMat={}; pkgStock.forEach(s=>{ (pkgByMat[s.packaging_material_id]=pkgByMat[s.packaging_material_id]||[]).push({ id:s.id, lot:s.delivery_lot, available:parseFloat(s.current_qty||0) }) })
+  const pkgByMat={}; pkgStock.forEach(s=>{ (pkgByMat[s.packaging_material_id]=pkgByMat[s.packaging_material_id]||[]).push({ id:s.id, lot:s.delivery_lot, recv:s.received_date, available:parseFloat(s.current_qty||0) }) })
   const pkgAvail={}; pkgStock.forEach(s=>{pkgAvail[s.id]=parseFloat(s.current_qty||0)})
   const pkgAlloc={}; Object.values(packs).flat().forEach(l=>{ if(l.batchId) pkgAlloc[l.batchId]=(pkgAlloc[l.batchId]||0)+num(l.qty) })
   const pkgOpts=(matId,cb,q)=>(pkgByMat[matId]||[]).map(b=>{const used=pkgAlloc[b.id]||0,own=b.id===cb?num(q):0;return{...b,remaining:parseFloat((b.available-(used-own)).toFixed(3))}}).filter(b=>b.remaining>0.001||b.id===cb)
@@ -245,7 +245,7 @@ export default function Pakowanie() {
                 {(pkgByMat[n.material_id]||[]).length===0 && <div className="badge b-err" style={{fontSize:9,marginBottom:4}}>brak tego opakowania na magazynie</div>}
                 {lines.map((l,li)=>{const opts=pkgOpts(n.material_id,l.batchId,l.qty);return(
                   <div key={li} className="flex" style={{gap:8,marginBottom:4,alignItems:'center'}}>
-                    <select value={l.batchId||''} onChange={e=>setPL(n.material_id,li,'batchId',e.target.value)} style={{minWidth:230,flex:1}}><option value="">— wybierz partię —</option>{opts.map(b=><option key={b.id} value={b.id}>{b.lot||'(bez nr)'} (pozostało {b.remaining})</option>)}</select>
+                    <select value={l.batchId||''} onChange={e=>setPL(n.material_id,li,'batchId',e.target.value)} style={{minWidth:230,flex:1}}><option value="">— wybierz partię —</option>{opts.map(b=><option key={b.id} value={b.id}>{b.lot||'(bez nr)'} · przyj. {b.recv||'—'} (pozostało {b.remaining})</option>)}</select>
                     <input type="text" inputMode="decimal" value={l.qty||''} onChange={e=>setPL(n.material_id,li,'qty',e.target.value)} style={{width:100,textAlign:'right'}} placeholder="ilość" />
                     {lines.length>1&&<button className="btn btn-sm btn-danger" style={{padding:'2px 7px'}} onClick={()=>delPL(n.material_id,li)}>×</button>}
                   </div>)})}
