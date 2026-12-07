@@ -89,7 +89,10 @@ export default function Pakowanie() {
   const effBom = stockMode ? (boms.find(b=>b.id===bomId)||null) : (order?.bom||null)
   const gramatura = parseFloat(effBom?.gramatura_kg||0)
   const upp = parseInt(effBom?.units_per_pallet||0)
-  const maxUnitsFromBB = (bigbag && gramatura>0) ? Math.floor(bigbag.available/gramatura) : 0
+  const fullBagsFromBB = (bigbag && gramatura>0) ? Math.floor(bigbag.available/gramatura) : 0
+  const remainderKg = (bigbag && gramatura>0) ? parseFloat((bigbag.available - fullBagsFromBB*gramatura).toFixed(3)) : 0
+  const hasPartial = remainderKg > 0.001
+  const maxUnitsFromBB = fullBagsFromBB + (hasPartial ? 1 : 0)   // pełne + ewentualny 1 niepełny
   const remainingUnits = stockMode ? maxUnitsFromBB : (order ? Math.max(0, parseInt(order.qty_units||0) - (packedByOrder[order.id]||0)) : 0)
 
   // zapotrzebowanie opakowań dla u sztuk
@@ -142,8 +145,12 @@ export default function Pakowanie() {
     if (!bigbagId) { setError('Wybierz bigbag (półprodukt) do pakowania'); return }
     if (!(u>0)) { setError('Podaj liczbę sztuk do spakowania'); return }
     if (gramatura<=0) { setError('BOM nie ma gramatury'); return }
-    const mass = parseFloat((u*gramatura).toFixed(3))
-    if (mass > bigbag.available + 0.001) { setError(`Za mało w bigbagu: dostępne ${bigbag.available} kg (${maxUnitsFromBB} szt.)`); return }
+    if (u > maxUnitsFromBB) { setError(`Za dużo worków — z bigbaga wyjdzie max ${fullBagsFromBB} pełnych${hasPartial?` + 1 niepełny (${remainderKg} kg)`:''}, razem ${maxUnitsFromBB} szt.`); return }
+    // masa ograniczona do tego, co realnie jest w bigbagu (ostatni worek może być niepełny)
+    const nominal = parseFloat((u*gramatura).toFixed(3))
+    const mass = parseFloat(Math.min(nominal, bigbag.available).toFixed(3))
+    const lastPartial = mass + 0.001 < nominal   // ostatni worek niepełny
+    const lastBagKg = lastPartial ? parseFloat((mass-(u-1)*gramatura).toFixed(3)) : gramatura
     // walidacja opakowań: każda pozycja z planu ma pokrycie
     for (const n of plan.list) {
       const lines=(packs[n.material_id]||[]).filter(l=>l.batchId&&num(l.qty)>0)
@@ -215,7 +222,8 @@ export default function Pakowanie() {
           <div className="muted" style={{fontSize:12,marginTop:6}}>
             {!stockMode && <>Cel zlecenia: <b>{fmt(order.qty_units)}</b> szt · spakowano: <b>{fmt(packedByOrder[order.id]||0)}</b> · pozostało: <b>{fmt(remainingUnits)}</b></>}
             {stockMode && <>Pakowanie na magazyn{effBom ? <> · gramatura: <b>{gramatura}</b> kg/szt</> : ' — wybierz BOM'}</>}
-            {bigbag && gramatura>0 && <> · z bigbaga max: <b>{maxUnitsFromBB}</b> szt ({fmt(bigbag.available)} kg) · masa teraz: <b>{fmt(u*gramatura)}</b> kg · palet: <b>{plan.pallets}</b></>}
+            {bigbag && gramatura>0 && <> · z bigbaga: <b>{fullBagsFromBB}</b> pełnych{hasPartial && <> + <b>1</b> niepełny (<b>{fmt(remainderKg)}</b> kg)</>} = max <b>{maxUnitsFromBB}</b> szt ({fmt(bigbag.available)} kg) · masa: <b>{fmt(Math.min(u*gramatura, bigbag.available))}</b> kg · palet: <b>{plan.pallets}</b></>}
+            {bigbag && gramatura>0 && u>fullBagsFromBB && hasPartial && <span style={{color:'#BA7517',fontWeight:600}}> · UWAGA: ostatni worek niepełny ({fmt(remainderKg)} kg)</span>}
           </div>
         </div>
 
