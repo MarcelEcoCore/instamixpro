@@ -30,11 +30,11 @@ export default function MagazynWG() {
     setLoading(true)
     const [{ data: vfg }, { data: fgx }, { data: wz }] = await Promise.all([
       supabase.from('v_finished_goods').select('*'),
-      supabase.from('finished_goods').select('id,bb_code,lot_code,order_id,orders(order_number,bom(code_ext))'),
+      supabase.from('finished_goods').select('id,bb_code,lot_code,order_id,quantity_kg,unit_count,unit_weight_kg,orders(order_number,bom(code_ext))'),
       supabase.from('wz_documents').select('*, finished_goods(lot_code, production_batches(recipes(code,name)), orders(order_number, bom(code_ext)))').order('created_at',{ascending:false}).limit(50),
     ])
     const xmap={}; (fgx||[]).forEach(x=>{xmap[x.id]=x})
-    const merged=(vfg||[]).map(g=>{ const x=xmap[g.id]||{}; return { ...g, bb_code:x.bb_code, lot_code:x.lot_code, order_id:x.order_id, order_number:x.orders?.order_number||g.order_number, bom_code:x.orders?.bom?.code_ext||null } })
+    const merged=(vfg||[]).map(g=>{ const x=xmap[g.id]||{}; return { ...g, bb_code:x.bb_code, lot_code:x.lot_code, order_id:x.order_id, order_number:x.orders?.order_number||g.order_number, bom_code:x.orders?.bom?.code_ext||null, packed_qty_kg:x.quantity_kg, unit_count:x.unit_count??g.unit_count, unit_weight_kg:x.unit_weight_kg??g.unit_weight_kg } })
     setGoods(merged); setWzDocs(wz||[]); setLoading(false)
   }
 
@@ -119,8 +119,14 @@ export default function MagazynWG() {
                         {gr.items.map(g=>(
                           <tr key={g.id}>
                             <td style={{fontSize:11}}>{kind==='luz'?<span className="lot">{g.bb_code||'—'}</span>:(g.order_number||'—')}</td>
-                            <td><span className="lot" style={{fontSize:11}}>{g.lot_code||'—'}</span></td>
-                            <td style={{textAlign:'right',fontWeight:600}}>{fmt(avail(g))}</td>
+                            <td><span className="lot" style={{fontSize:11}}>{g.lot_code||'—'}</span>
+                              {kind==='spakowane' && g.unit_count>0 && g.unit_weight_kg>0 && g.packed_qty_kg!=null && (parseFloat(g.packed_qty_kg) + 0.001 < g.unit_count*g.unit_weight_kg) && (
+                                <span className="badge b-warn" style={{fontSize:9,marginLeft:6}} title={`Ostatni worek niepełny: ${(parseFloat(g.packed_qty_kg)-(g.unit_count-1)*g.unit_weight_kg).toFixed(3)} kg`}>1 niepełny worek</span>
+                              )}
+                            </td>
+                            <td style={{textAlign:'right',fontWeight:600}}>{fmt(avail(g))}
+                              {kind==='spakowane' && g.unit_count>0 && <span className="muted" style={{fontSize:10,display:'block'}}>{g.unit_count} szt × {fmt(g.unit_weight_kg)} kg</span>}
+                            </td>
                             <td><div className="flex" style={{gap:4}}>
                               {kind==='spakowane' && canEdit && <button className="btn btn-sm btn-primary" onClick={()=>openWz(g)}>WZ</button>}
                               {canEdit && <button className="btn btn-sm" onClick={()=>openCorr(g)}>Korekta</button>}
