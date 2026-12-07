@@ -180,6 +180,23 @@ export default function Bom() {
   const codeFor = b => buildCode({ recipeCode:b.recipes?.code, clientNumber:b.clients?.number, unitSeg:matById(b.unit_material_id)?.segment_code, gramatura:b.gramatura_kg, palletSeg:matById(b.pallet_material_id)?.segment_code }) || b.code_ext || '—'
 
   async function regenAllCodes() {
+    let changed=0, failed=0, blocked=0
+    for (const b of boms) {
+      const code = codeFor(b)
+      if (code && code !== '—' && code !== b.code_ext) {
+        const { data, error } = await supabase.from('bom').update({ code_ext: code }).eq('id', b.id).select('id')
+        if (error) failed++
+        else if (!data || data.length===0) blocked++
+        else changed++
+      }
+    }
+    if (blocked>0) alert(`Nie zapisano ${blocked} kodów — brak uprawnień w bazie (RLS) do edycji BOM. Uruchom etap17 w Supabase i spróbuj ponownie.`)
+    else if (failed>0) alert(`Wystąpił błąd przy ${failed} kodach.`)
+    else alert(changed>0 ? `Przeliczono i zapisano kody: ${changed}.` : 'Wszystkie kody są już aktualne.')
+    load()
+    return
+  }
+  async function regenAllCodesOld() {
     for (const b of boms) {
       const code = codeFor(b)
       if (code && code !== '—' && code !== b.code_ext) await supabase.from('bom').update({ code_ext: code }).eq('id', b.id)
