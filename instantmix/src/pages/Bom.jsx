@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../App'
 
-const EMPTY_BOM = { client_id:'', recipe_id:'', name:'', gramatura_kg:'', units_per_pallet:'', unit_material_id:'', pallet_material_id:'', status:'aktywny', notes:'' }
+const EMPTY_BOM = { client_id:'', recipe_id:'', name:'', gramatura_kg:'', units_per_pallet:'', loss_pct:'', unit_material_id:'', pallet_material_id:'', status:'aktywny', notes:'' }
 
 function fmtGram(g) {
   const n = parseFloat(g)
@@ -121,7 +121,7 @@ export default function Bom() {
     setForm(EMPTY_BOM); setItems([]); setEditMode(false); setError(''); setModal(true)
   }
   function openEdit(b) {
-    setForm({ id:b.id, client_id:b.client_id||'', recipe_id:b.recipe_id, name:b.name||'', gramatura_kg:b.gramatura_kg??'', units_per_pallet:b.units_per_pallet??'', unit_material_id:b.unit_material_id||'', pallet_material_id:b.pallet_material_id||'', status:b.status||'aktywny', notes:b.notes||'' })
+    setForm({ id:b.id, client_id:b.client_id||'', recipe_id:b.recipe_id, name:b.name||'', gramatura_kg:b.gramatura_kg??'', units_per_pallet:b.units_per_pallet??'', loss_pct:b.loss_pct??'', unit_material_id:b.unit_material_id||'', pallet_material_id:b.pallet_material_id||'', status:b.status||'aktywny', notes:b.notes||'' })
     setItems((bomItems[b.id]||[]).map(it => ({ id:it.id, packaging_material_id:it.packaging_material_id, qty_per:it.qty_per, per:it.per })))
     setEditMode(true); setError(''); setModal(true)
   }
@@ -143,6 +143,7 @@ export default function Bom() {
       code_ext: autoCode || null,
       gramatura_kg: parseFloat(form.gramatura_kg),
       units_per_pallet: form.units_per_pallet==='' ? null : parseInt(form.units_per_pallet),
+      loss_pct: form.loss_pct==='' ? 0 : parseFloat(String(form.loss_pct).replace(',','.')),
       unit_material_id: form.unit_material_id,
       pallet_material_id: form.pallet_material_id || null,
       status: form.status,
@@ -270,6 +271,7 @@ export default function Bom() {
           <div className="fr">
             <div><label>Gramatura — waga jednostki (kg) *</label><input type="number" step="0.001" value={form.gramatura_kg} onChange={e => f('gramatura_kg',e.target.value)} placeholder="np. 10" /></div>
             <div><label>Sztuk na palecie</label><input type="number" step="1" min="0" value={form.units_per_pallet} onChange={e => f('units_per_pallet',e.target.value)} placeholder="np. 40" /></div>
+            <div><label>Ubytek produkcyjny (%)</label><input type="text" inputMode="decimal" value={form.loss_pct} onChange={e => f('loss_pct',e.target.value)} placeholder="np. 2" title="Zakładana strata przy mieszaniu/pakowaniu" /></div>
           </div>
 
           <div className="fr">
