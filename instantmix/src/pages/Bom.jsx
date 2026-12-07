@@ -14,7 +14,10 @@ function buildCode({ recipeCode, clientNumber, unitSeg, gramatura, palletSeg }) 
   const parts = []
   if (recipeCode) parts.push(recipeCode)
   const cn = clientNumber != null && String(clientNumber).trim() !== '' ? String(clientNumber).trim() : null
-  if (cn) parts.push(cn)
+  // nie dopisuj numeru klienta, jeśli kod receptury już się nim kończy (np. 1.32/PZJ/1)
+  const recParts = recipeCode ? String(recipeCode).split('/') : []
+  const lastSeg = recParts.length ? recParts[recParts.length-1].trim() : null
+  if (cn && lastSeg !== cn) parts.push(cn)
   if (unitSeg) parts.push(unitSeg)
   const g = fmtGram(gramatura); if (g) parts.push(g)
   if (palletSeg) parts.push(palletSeg)
