@@ -10,11 +10,13 @@ export default function Pakowanie() {
   const [salesOrders, setSalesOrders] = useState([])
   const [packedByOrder, setPackedByOrder] = useState({})   // order_id -> units packed
   const [stockBigbags, setStockBigbags] = useState([])     // luz na magazynie (dostępne) do pakowania bez zlecenia
+  const [stockSpak, setStockSpak] = useState([])           // wyroby spakowane (dostępne) do przepakowania
   const [loading, setLoading] = useState(true)
 
   // pack view
   const [order, setOrder] = useState(null)
   const [stockMode, setStockMode] = useState(false)        // pakowanie z magazynu (bez zlecenia)
+  const [repackMode, setRepackMode] = useState(false)      // przepakowanie: pobór CZĘŚCIOWY ze źródła (nie w całości)
   const [boms, setBoms] = useState([])                     // BOM-y dla receptury bigbaga (wybór produktu)
   const [bomId, setBomId] = useState('')
   const [bigbags, setBigbags] = useState([])    // luz dla receptury zlecenia, z available
@@ -36,16 +38,20 @@ export default function Pakowanie() {
 
   async function load() {
     setLoading(true)
-    const [{ data: ords }, { data: fg }, { data: luz }, { data: consumed }] = await Promise.all([
+    const [{ data: ords }, { data: fg }, { data: luz }, { data: consumed }, { data: spk }, { data: pbs }] = await Promise.all([
       supabase.from('orders').select('id,order_number,status,qty_units,recipe_id,clients(number,name),bom(code_ext,gramatura_kg,units_per_pallet,loss_pct,unit_material_id,pallet_material_id,recipe_id,bom_items(packaging_material_id,qty_per,per))').in('status',['wyprodukowane','w_pakowaniu']).order('ship_date',{ascending:true}),
       supabase.from('finished_goods').select('id,quantity_kg,unit_count,order_id,form').eq('form','spakowane'),
       supabase.from('finished_goods').select('id,bb_code,lot_code,quantity_kg,production_batch_id,production_batches(recipe_id,recipes(code,name))').eq('form','luz'),
       supabase.from('packing_consumed').select('source_finished_good_id,quantity_kg'),
+      supabase.from('v_finished_goods').select('*').eq('form','spakowane'),
+      supabase.from('production_batches').select('id,recipe_id,recipes(code,name)'),
     ])
     const pk={}; (fg||[]).forEach(g=>{ if(g.order_id) pk[g.order_id]=(pk[g.order_id]||0)+(parseInt(g.unit_count)||0) })
     const usedLuz={}; (consumed||[]).forEach(c=>{ if(c.source_finished_good_id) usedLuz[c.source_finished_good_id]=(usedLuz[c.source_finished_good_id]||0)+parseFloat(c.quantity_kg||0) })
     const stockBB=(luz||[]).map(g=>({ ...g, available: parseFloat((parseFloat(g.quantity_kg)-(usedLuz[g.id]||0)).toFixed(3)) })).filter(g=>g.available>0.001)
-    setSalesOrders(ords||[]); setPackedByOrder(pk); setStockBigbags(stockBB)
+    const pbMap={}; (pbs||[]).forEach(p=>{pbMap[p.id]=p})
+    const stockSP=(spk||[]).map(g=>({ ...g, available: parseFloat(parseFloat(g.available_kg||0).toFixed(3)), recipe_id:pbMap[g.production_batch_id]?.recipe_id||null, recipe_code:pbMap[g.production_batch_id]?.recipes?.code||'', recipe_name:pbMap[g.production_batch_id]?.recipes?.name||'' })).filter(g=>g.available>0.001)
+    setSalesOrders(ords||[]); setPackedByOrder(pk); setStockBigbags(stockBB); setStockSpak(stockSP)
     setLoading(false)
   }
 
@@ -63,7 +69,7 @@ export default function Pakowanie() {
     const usedLuz={}; (consumed||[]).forEach(c=>{ if(c.source_finished_good_id) usedLuz[c.source_finished_good_id]=(usedLuz[c.source_finished_good_id]||0)+parseFloat(c.quantity_kg||0) })
     const bbs=(fg||[]).filter(g=>g.production_batches?.recipe_id===rid).map(g=>({ ...g, available: parseFloat((parseFloat(g.quantity_kg)-(usedLuz[g.id]||0)).toFixed(3)) })).filter(g=>g.available>0.001)
     const mm={}; (m||[]).forEach(x=>{mm[x.id]=x})
-    setStockMode(false); setBoms([]); setBomId('')
+    setStockMode(false); setRepackMode(false); setBoms([]); setBomId('')
     setOrder(o); setBigbags(bbs); setSelIds([]); setLossPct(o.bom?.loss_pct!=null?String(o.bom.loss_pct):''); setUnits(''); setMats(mm); setPkgStock(ps||[]); setPacks({}); setPackedBy(''); setView('pack')
   }
 
@@ -82,9 +88,30 @@ export default function Pakowanie() {
     const bbs=(fg||[]).filter(g=>g.production_batches?.recipe_id===rid).map(g=>({ ...g, available: parseFloat((parseFloat(g.quantity_kg)-(usedLuz[g.id]||0)).toFixed(3)) })).filter(g=>g.available>0.001)
     const mm={}; (m||[]).forEach(x=>{mm[x.id]=x})
     const only = (bomList||[]).length===1 ? bomList[0] : null
-    setStockMode(true); setOrder(null)
+    setStockMode(true); setRepackMode(false); setOrder(null)
     setBoms(bomList||[]); setBomId(only?only.id:'')
     setBigbags(bbs); setSelIds([bb.id]); setLossPct(only&&only.loss_pct!=null?String(only.loss_pct):''); setUnits(''); setMats(mm); setPkgStock(ps||[]); setPacks({}); setPackedBy(''); setView('pack')
+  }
+
+  // Przepakowanie — źródło = wyrób spakowany LUB bigbag luz tej samej receptury; pobór CZĘŚCIOWY
+  async function openRepack(good) {
+    setError('')
+    const rid = good.recipe_id || good.production_batches?.recipe_id
+    if (!rid) { setError('Wyrób nie ma powiązanej receptury (brak partii produkcyjnej) — nie można przepakować'); return }
+    const [{ data: m }, { data: ps }, { data: bomList }] = await Promise.all([
+      supabase.from('packaging_materials').select('id,code,name,unit'),
+      supabase.from('v_packaging_stock').select('*').order('received_date',{ascending:true}),
+      supabase.from('bom').select('id,code_ext,gramatura_kg,units_per_pallet,loss_pct,unit_material_id,pallet_material_id,recipe_id,bom_items(packaging_material_id,qty_per,per)').eq('recipe_id', rid),
+    ])
+    // źródła: spakowane + luz tej samej receptury (z już policzonym available ze stanu)
+    const spkSrc = stockSpak.filter(b=>b.recipe_id===rid).map(b=>({ id:b.id, bb_code:b.bb_code||(b.unit_weight_kg?`worek ${fmt(b.unit_weight_kg)} kg`:'spakowane'), lot_code:b.lot_code, available:b.available, production_batch_id:b.production_batch_id, kind:'spakowane' }))
+    const luzSrc = stockBigbags.filter(b=>b.production_batches?.recipe_id===rid).map(b=>({ id:b.id, bb_code:b.bb_code, lot_code:b.lot_code, available:b.available, production_batch_id:b.production_batch_id, kind:'luz' }))
+    const srcs = [...spkSrc, ...luzSrc]
+    const mm={}; (m||[]).forEach(x=>{mm[x.id]=x})
+    const only = (bomList||[]).length===1 ? bomList[0] : null
+    setStockMode(true); setRepackMode(true); setOrder(null)
+    setBoms(bomList||[]); setBomId(only?only.id:'')
+    setBigbags(srcs); setSelIds([good.id]); setLossPct(only&&only.loss_pct!=null?String(only.loss_pct):''); setUnits(''); setMats(mm); setPkgStock(ps||[]); setPacks({}); setPackedBy(''); setView('pack')
   }
 
   const effBom = stockMode ? (boms.find(b=>b.id===bomId)||null) : (order?.bom||null)
@@ -97,7 +124,10 @@ export default function Pakowanie() {
   const maxUnitsPhys = gramatura>0 ? Math.floor(sourceMass/gramatura + 0.0001) : 0 // fizyczny limit (bez ubytku)
   const suggestedUnits = gramatura>0 ? Math.floor(effectiveMass/gramatura + 0.0001) : 0 // zalecane po ubytku
   const orderRemaining = order ? Math.max(0, parseInt(order.qty_units||0) - (packedByOrder[order.id]||0)) : null
-  const maxUnits = order ? Math.min(maxUnitsPhys, orderRemaining) : maxUnitsPhys
+  // przy przepakowaniu pobieramy TYLKO tyle, ile trzeba (częściowo) → limit po ubytku; przy pakowaniu z produkcji zużywamy bigbagi w całości (limit fizyczny)
+  const maxUnits = order ? Math.min(maxUnitsPhys, orderRemaining) : (repackMode ? suggestedUnits : maxUnitsPhys)
+  // ilość pobrana ze źródła dla u sztuk (przepakowanie): packedMass powiększone o ubytek
+  const consumedForUnits = u2 => { const pm=u2*gramatura; return lossFrac<1 ? parseFloat((pm/(1-lossFrac)).toFixed(3)) : pm }
 
   // zapotrzebowanie opakowań dla u sztuk
   function needs(u) {
@@ -150,8 +180,17 @@ export default function Pakowanie() {
     if (!(u>0)) { setError('Podaj liczbę sztuk do spakowania'); return }
     if (gramatura<=0) { setError('BOM nie ma gramatury'); return }
     const packedMass = parseFloat((u*gramatura).toFixed(3))
-    if (packedMass > sourceMass + 0.001) { setError(`Za dużo — z wybranych bigbagów (${fmt(sourceMass)} kg) wyjdzie maksymalnie ${maxUnitsPhys} szt. (potrzeba ${fmt(packedMass)} kg)`); return }
+    // ilość pobierana ze źródła: przy przepakowaniu tyle ile trzeba + ubytek (reszta zostaje); przy pakowaniu z produkcji całe bigbagi
+    const consumedTotal = repackMode ? consumedForUnits(u) : sourceMass
+    if (consumedTotal > sourceMass + 0.001) { setError(`Za dużo — dostępne w źródle: ${fmt(sourceMass)} kg, a do ${u} szt. (z ubytkiem) trzeba pobrać ${fmt(consumedTotal)} kg (max ${maxUnits} szt.)`); return }
     if (order && orderRemaining!=null && u > orderRemaining) { setError(`Zlecenie: pozostało do spakowania ${orderRemaining} szt.`); return }
+    // rozdział pobranej ilości na zaznaczone źródła (po kolei, częściowo) — tylko przepakowanie
+    let repackRows=null
+    if (repackMode) {
+      repackRows=[]; let rem=consumedTotal
+      for (const b of selected) { if (rem<=0.0001) break; const take=Math.min(parseFloat(b.available||0), rem); if(take>0.0001){ repackRows.push({ id:b.id, kg:parseFloat(take.toFixed(3)) }); rem=parseFloat((rem-take).toFixed(3)) } }
+      if (rem>0.001) { setError('Nie udało się pobrać wymaganej ilości ze źródeł'); return }
+    }
     // walidacja opakowań: każda pozycja z planu ma pokrycie
     for (const n of plan.list) {
       const lines=(packs[n.material_id]||[]).filter(l=>l.batchId&&num(l.qty)>0)
@@ -172,8 +211,11 @@ export default function Pakowanie() {
     const orderId = stockMode ? null : order.id
     const { data: op, error: e1 } = await supabase.from('packing_operations').insert({ order_id:orderId, packing_date:today, packed_by:profile?.id||null, total_packed_kg:packedMass, pack_number:packNo, lot_code:lot }).select().single()
     if (e1) { setError(e1.message); setSaving(false); return }
-    // każdy zaznaczony bigbag zużyty w całości (różnica source - packed = ubytek produkcyjny)
-    await supabase.from('packing_consumed').insert(selected.map(b=>({ packing_operation_id:op.id, source_finished_good_id:b.id, quantity_kg:parseFloat(b.available) })))
+    // zużycie źródła: przepakowanie = tylko pobrana ilość (reszta zostaje w źródle); pakowanie z produkcji = każdy bigbag w całości
+    const consRows = repackMode
+      ? repackRows.map(r=>({ packing_operation_id:op.id, source_finished_good_id:r.id, quantity_kg:r.kg }))
+      : selected.map(b=>({ packing_operation_id:op.id, source_finished_good_id:b.id, quantity_kg:parseFloat(b.available) }))
+    await supabase.from('packing_consumed').insert(consRows)
     await supabase.from('finished_goods').insert({ production_batch_id:prodId, order_id:orderId, received_date:today, quantity_kg:packedMass, form:'spakowane', unit_type:'worek', unit_weight_kg:gramatura, unit_count:u, pallets:plan.pallets||null, bags_per_pallet:upp||null, packing_operation_id:op.id, lot_code:lot, created_by:profile?.id })
     const pcRows=[]
     plan.list.forEach(n=>{ (packs[n.material_id]||[]).forEach(l=>{ if(l.batchId&&num(l.qty)>0) pcRows.push({ packing_operation_id:op.id, packaging_batch_id:l.batchId, quantity:num(l.qty) }) }) })
@@ -185,7 +227,7 @@ export default function Pakowanie() {
       await supabase.from('orders').update({ status:newStatus, updated_at:new Date().toISOString() }).eq('id', order.id)
     }
 
-    setSaving(false); setView('list'); setOrder(null); setStockMode(false); load()
+    setSaving(false); setView('list'); setOrder(null); setStockMode(false); setRepackMode(false); load()
   }
 
   // ===== PACK VIEW =====
@@ -193,14 +235,14 @@ export default function Pakowanie() {
     return (
       <div>
         <div className="page-header">
-          <div><div className="page-title">{stockMode ? 'Pakowanie na magazyn (bez zlecenia)' : `Pakowanie — ${order.order_number}`}</div><div className="page-sub">{stockMode ? 'Półprodukt z magazynu → worki wg wybranego BOM' : `${klient(order)} · ${order.bom?.code_ext} · bigbag → worki wg BOM`}</div></div>
-          <button className="btn btn-sm" onClick={()=>{setView('list');setOrder(null);setStockMode(false)}}>← Wróć</button>
+          <div><div className="page-title">{repackMode ? 'Przepakowanie (zmiana formatu)' : stockMode ? 'Pakowanie na magazyn (bez zlecenia)' : `Pakowanie — ${order.order_number}`}</div><div className="page-sub">{repackMode ? 'Wyrób / półprodukt ze stanu → nowy format wg BOM (pobór częściowy, opakowanie źródła zużyte)' : stockMode ? 'Półprodukt z magazynu → worki wg wybranego BOM' : `${klient(order)} · ${order.bom?.code_ext} · bigbag → worki wg BOM`}</div></div>
+          <button className="btn btn-sm" onClick={()=>{setView('list');setOrder(null);setStockMode(false);setRepackMode(false)}}>← Wróć</button>
         </div>
         {error && <div className="err-box" style={{marginBottom:10}}>{error}</div>}
 
         {stockMode && (
           <div className="card" style={{marginBottom:12}}>
-            <div><label>Produkt (BOM) do spakowania *</label>
+            <div><label>{repackMode?'Nowy format (BOM) *':'Produkt (BOM) do spakowania *'}</label>
               <select value={bomId} onChange={e=>{ const id=e.target.value; setBomId(id); setUnits(''); const b=boms.find(x=>x.id===id); setLossPct(b&&b.loss_pct!=null?String(b.loss_pct):'') }}>
                 <option value="">— wybierz produkt / gramaturę —</option>
                 {boms.map(b=><option key={b.id} value={b.id}>{b.code_ext} · {parseFloat(b.gramatura_kg||0)} kg/szt{b.loss_pct>0?` · ubytek ${b.loss_pct}%`:''}</option>)}
@@ -211,12 +253,13 @@ export default function Pakowanie() {
         )}
 
         <div className="card" style={{marginBottom:12}}>
-          <label>Bigbagi (półprodukt) * — zaznacz, każdy zużywany w całości</label>
+          <label>{repackMode?'Źródło * — zaznacz (pobór częściowy, reszta zostaje na stanie)':'Bigbagi (półprodukt) * — zaznacz, każdy zużywany w całości'}</label>
           <div style={{border:'0.5px solid #D3D1C7',borderRadius:8,maxHeight:180,overflowY:'auto',marginBottom:10}}>
-            {bigbags.length===0 && <div className="muted" style={{padding:10,fontSize:12}}>Brak półproduktu dla tej receptury.</div>}
+            {bigbags.length===0 && <div className="muted" style={{padding:10,fontSize:12}}>{repackMode?'Brak wyrobów/półproduktu tej receptury na stanie.':'Brak półproduktu dla tej receptury.'}</div>}
             {bigbags.map(b=>{ const sel=selIds.includes(b.id); return (
               <label key={b.id} style={{display:'flex',alignItems:'center',gap:10,padding:'7px 10px',borderBottom:'0.5px solid #EFEDE6',cursor:'pointer',background:sel?'#E1F5EE':'transparent'}}>
                 <input type="checkbox" checked={sel} onChange={()=>setSelIds(p=>sel?p.filter(x=>x!==b.id):[...p,b.id])} style={{width:16,height:16}} />
+                {repackMode && b.kind && <span className="badge" style={{fontSize:9,background:b.kind==='luz'?'#FBECD2':'#DCEFE8',color:b.kind==='luz'?'#8A5A12':'#0F6E56'}}>{b.kind==='luz'?'luz':'spak.'}</span>}
                 <span style={{fontFamily:'monospace',fontSize:11,flex:1}}>{b.bb_code}</span>
                 <span style={{fontFamily:'monospace',fontSize:11}}>LOT {b.lot_code}</span>
                 <span style={{fontWeight:600,fontSize:12,minWidth:90,textAlign:'right'}}>{fmt(b.available)} kg</span>
@@ -237,16 +280,25 @@ export default function Pakowanie() {
             {!stockMode && <>Cel zlecenia: <b>{fmt(order.qty_units)}</b> szt · spakowano: <b>{fmt(packedByOrder[order.id]||0)}</b> · pozostało: <b>{fmt(orderRemaining)}</b> · </>}
             {stockMode && !effBom && <>Wybierz BOM. </>}
             {selected.length>0 && gramatura>0 && <>
-              Źródło: <b>{selected.length}</b> bigbag(i) = <b>{fmt(sourceMass)}</b> kg
-              {lossFrac>0 && <> · ubytek <b>{fmt(num(lossPct))}%</b> → efektywnie <b>{fmt(effectiveMass)}</b> kg</>}
-              {' '}· zalecane: <b>{suggestedUnits}</b> szt · max: <b>{maxUnits}</b> szt
+              Źródło: <b>{selected.length}</b> {repackMode?'poz.':'bigbag(i)'} = <b>{fmt(sourceMass)}</b> kg dostępne
+              {lossFrac>0 && <> · ubytek <b>{fmt(num(lossPct))}%</b></>}
+              {' '}· max: <b>{maxUnits}</b> szt{!repackMode && <> · zalecane: <b>{suggestedUnits}</b> szt</>}
             </>}
           </div>
-          {selected.length>0 && gramatura>0 && u>0 && <div style={{fontSize:12,marginTop:4,padding:'6px 10px',background:'#F7F6F1',borderRadius:6}}>
-            Spakujesz: <b>{u}</b> szt × {fmt(gramatura)} kg = <b>{fmt(u*gramatura)}</b> kg · palet: <b>{plan.pallets}</b>
-            {' '}· <span style={{color: sourceMass-u*gramatura>0.001?'#BA7517':'#0F6E56',fontWeight:600}}>ubytek: {fmt(Math.max(0,sourceMass-u*gramatura))} kg</span>
-            {u*gramatura>sourceMass+0.001 && <span style={{color:'#A32D2D',fontWeight:600}}> · UWAGA: więcej niż jest w bigbagach!</span>}
-          </div>}
+          {selected.length>0 && gramatura>0 && u>0 && (repackMode ? (()=>{ const pm=parseFloat((u*gramatura).toFixed(3)); const cons=consumedForUnits(u); const ub=parseFloat((cons-pm).toFixed(3)); const rest=parseFloat((sourceMass-cons).toFixed(3)); const over=cons>sourceMass+0.001; return (
+            <div style={{fontSize:12,marginTop:4,padding:'6px 10px',background:'#F7F6F1',borderRadius:6}}>
+              Wyjdzie: <b>{u}</b> szt × {fmt(gramatura)} kg = <b>{fmt(pm)}</b> kg · palet: <b>{plan.pallets}</b>
+              {' '}· pobór ze źródła: <b>{fmt(cons)}</b> kg{ub>0.001 && <> (w tym ubytek <b>{fmt(ub)}</b> kg)</>}
+              {' '}· <span style={{color: rest>0.001?'#BA7517':'#0F6E56',fontWeight:600}}>{rest>0.001?`zostaje w źródle: ${fmt(rest)} kg`:'źródło opróżnione'}</span>
+              {over && <span style={{color:'#A32D2D',fontWeight:600}}> · UWAGA: więcej niż jest w źródle!</span>}
+            </div>
+          )})() : (
+            <div style={{fontSize:12,marginTop:4,padding:'6px 10px',background:'#F7F6F1',borderRadius:6}}>
+              Spakujesz: <b>{u}</b> szt × {fmt(gramatura)} kg = <b>{fmt(u*gramatura)}</b> kg · palet: <b>{plan.pallets}</b>
+              {' '}· <span style={{color: sourceMass-u*gramatura>0.001?'#BA7517':'#0F6E56',fontWeight:600}}>ubytek: {fmt(Math.max(0,sourceMass-u*gramatura))} kg</span>
+              {u*gramatura>sourceMass+0.001 && <span style={{color:'#A32D2D',fontWeight:600}}> · UWAGA: więcej niż jest w bigbagach!</span>}
+            </div>
+          ))}
         </div>
 
         {u>0 && <>
@@ -277,8 +329,8 @@ export default function Pakowanie() {
         </>}
 
         <div className="flex" style={{justifyContent:'flex-end',gap:8,marginTop:12}}>
-          <button className="btn" onClick={()=>{setView('list');setOrder(null)}}>Anuluj</button>
-          <button className="btn btn-primary" onClick={confirmPack} disabled={saving}>{saving?'Pakowanie...':'Spakuj (nadaj LOT)'}</button>
+          <button className="btn" onClick={()=>{setView('list');setOrder(null);setStockMode(false);setRepackMode(false)}}>Anuluj</button>
+          <button className="btn btn-primary" onClick={confirmPack} disabled={saving}>{saving?(repackMode?'Przepakowuję...':'Pakowanie...'):(repackMode?'Przepakuj (nadaj LOT)':'Spakuj (nadaj LOT)')}</button>
         </div>
       </div>
     )
@@ -326,6 +378,27 @@ export default function Pakowanie() {
                 <td style={{fontSize:12}}>{b.production_batches?.recipes?.code} — {b.production_batches?.recipes?.name}</td>
                 <td style={{textAlign:'right',fontWeight:600}}>{fmt(b.available)} kg</td>
                 <td>{canEdit && <button className="btn btn-sm btn-primary" onClick={()=>openPackStock(b)}>Pakuj na magazyn</button>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <div style={{fontSize:13,fontWeight:600,color:'#1D6FA3',margin:'18px 0 4px'}}>Wyroby spakowane — do przepakowania ({stockSpak.length})</div>
+      <div className="muted" style={{fontSize:11,marginBottom:8}}>Zmiana formatu, np. big bag 400 kg → worki 25 kg, worek 25 kg → woreczki 1 kg. Pobór częściowy; opakowanie źródła liczone jako zużyte. Stan źródła zmniejsza się automatycznie (inwentura opakowań).</div>
+      <div style={{background:'#fff',border:'0.5px solid #D3D1C7',borderRadius:8,overflowX:'auto'}}>
+        <table style={{minWidth:820}}>
+          <thead><tr><th>Wyrób (opak.)</th><th>LOT</th><th>Receptura</th><th style={{textAlign:'right'}}>Na szt.</th><th style={{textAlign:'right'}}>Dostępne (kg)</th><th></th></tr></thead>
+          <tbody>
+            {!loading && stockSpak.length===0 && <tr><td colSpan={6} style={{textAlign:'center',padding:20,color:'#888'}}>Brak wyrobów spakowanych na stanie</td></tr>}
+            {stockSpak.map(b=>(
+              <tr key={b.id}>
+                <td style={{fontFamily:'monospace',fontSize:11}}>{b.bb_code || (b.unit_weight_kg?`worek ${fmt(b.unit_weight_kg)} kg`:'spakowane')}</td>
+                <td style={{fontFamily:'monospace',fontSize:12}}>{b.lot_code||'—'}</td>
+                <td style={{fontSize:12}}>{b.recipe_code} {b.recipe_name?`— ${b.recipe_name}`:''}</td>
+                <td style={{textAlign:'right',fontSize:12}}>{b.unit_weight_kg?`${fmt(b.unit_weight_kg)} kg`:'—'}</td>
+                <td style={{textAlign:'right',fontWeight:600}}>{fmt(b.available)} kg</td>
+                <td>{canEdit && <button className="btn btn-sm" style={{background:'#1D6FA3',color:'#fff',borderColor:'#1D6FA3'}} onClick={()=>openRepack(b)} disabled={!b.recipe_id} title={!b.recipe_id?'Brak powiązanej receptury':''}>Przepakuj</button>}</td>
               </tr>
             ))}
           </tbody>
