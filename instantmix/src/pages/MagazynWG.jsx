@@ -7,6 +7,7 @@ const CORR_LABELS = { korekta_inwentury:'Korekta inwentury', uszkodzenie:'Uszkod
 export default function MagazynWG() {
   const { profile } = useAuth()
   const canEdit = true
+  const isAdmin = profile?.role === 'admin'
 
   const [goods, setGoods] = useState([])      // merged finished_goods + available
   const [wzDocs, setWzDocs] = useState([])
@@ -23,6 +24,13 @@ export default function MagazynWG() {
   const [corrModal, setCorrModal] = useState(false)
   const [corrGood, setCorrGood] = useState(null)
   const [corrForm, setCorrForm] = useState({ correction_type:'korekta_inwentury', delta_kg:'', reason:'', event_date:new Date().toISOString().slice(0,10) })
+
+  // Edycja / usuwanie WZ
+  const [editWz, setEditWz] = useState(null)
+  const [editWzForm, setEditWzForm] = useState({})
+  const [editWzSaving, setEditWzSaving] = useState(false)
+  const [editWzErr, setEditWzErr] = useState('')
+  const [delWz, setDelWz] = useState(null)
 
   useEffect(() => { load() }, [])
 
@@ -87,6 +95,31 @@ export default function MagazynWG() {
     const w=window.open('','_blank'); w.document.write(html); w.document.close()
   }
 
+  function openEditWz(w){
+    setEditWz(w)
+    setEditWzForm({ issue_date:w.issue_date||'', quantity_kg:w.quantity_kg??'', recipient:w.recipient||'', carrier:w.carrier||'', notes:w.notes||'', pallets:w.pallets??'', unit_count:w.unit_count??'', unit_weight_kg:w.unit_weight_kg??'' })
+    setEditWzErr('')
+  }
+  async function saveEditWz(){
+    const qty=num(editWzForm.quantity_kg)
+    if(!(qty>0)){ setEditWzErr('Podaj ilość (kg)'); return }
+    setEditWzSaving(true); setEditWzErr('')
+    const res=await supabase.from('wz_documents').update({
+      issue_date:editWzForm.issue_date||null, quantity_kg:qty, recipient:editWzForm.recipient||null, carrier:editWzForm.carrier||null,
+      notes:editWzForm.notes||null, pallets:editWzForm.pallets===''?null:parseInt(editWzForm.pallets),
+      unit_count:editWzForm.unit_count===''?null:parseInt(editWzForm.unit_count), unit_weight_kg:editWzForm.unit_weight_kg===''?null:num(editWzForm.unit_weight_kg),
+    }).eq('id', editWz.id).select('id')
+    if(res.error){ setEditWzErr(res.error.message); setEditWzSaving(false); return }
+    if(!res.data||res.data.length===0){ setEditWzErr('Nie zapisano — brak uprawnień (RLS). Uruchom etap14.'); setEditWzSaving(false); return }
+    setEditWzSaving(false); setEditWz(null); load()
+  }
+  async function deleteWz(w){
+    const res=await supabase.from('wz_documents').delete().eq('id', w.id).select('id')
+    if(res.error){ setDelWz(null); alert('Błąd: '+res.error.message); return }
+    if(!res.data||res.data.length===0){ setDelWz(null); alert('Nie usunięto — brak uprawnień (RLS). Uruchom etap14.'); return }
+    setDelWz(null); load()
+  }
+
   function printWzDoc(w){
     const fg=w.finished_goods||{}
     const good={ recipe_code:fg.production_batches?.recipes?.code||'', recipe_name:fg.production_batches?.recipes?.name||'', bom_code:fg.orders?.bom?.code_ext||null, lot_code:fg.lot_code||null, order_number:fg.orders?.order_number||null }
@@ -120,12 +153,16 @@ export default function MagazynWG() {
                           <tr key={g.id}>
                             <td style={{fontSize:11}}>{kind==='luz'?<span className="lot">{g.bb_code||'—'}</span>:(g.order_number||'—')}</td>
                             <td><span className="lot" style={{fontSize:11}}>{g.lot_code||'—'}</span>
-                              {kind==='spakowane' && g.unit_count>0 && g.unit_weight_kg>0 && g.packed_qty_kg!=null && (parseFloat(g.packed_qty_kg) + 0.001 < g.unit_count*g.unit_weight_kg) && (
-                                <span className="badge b-warn" style={{fontSize:9,marginLeft:6}} title={`Ostatni worek niepełny: ${(parseFloat(g.packed_qty_kg)-(g.unit_count-1)*g.unit_weight_kg).toFixed(3)} kg`}>1 niepełny worek</span>
-                              )}
+                              {kind==='spakowane' && parseFloat(g.unit_weight_kg||0)>0 && (() => {
+                                const a=avail(g), w=parseFloat(g.unit_weight_kg), full=Math.floor(a/w+0.0001), rem=parseFloat((a-full*w).toFixed(3))
+                                return rem>0.001 ? <span className="badge b-warn" style={{fontSize:9,marginLeft:6}} title={`W stanie 1 worek niepełny: ${fmt(rem)} kg`}>niepełny worek ({fmt(rem)} kg)</span> : null
+                              })()}
                             </td>
                             <td style={{textAlign:'right',fontWeight:600}}>{fmt(avail(g))}
-                              {kind==='spakowane' && g.unit_count>0 && <span className="muted" style={{fontSize:10,display:'block'}}>{g.unit_count} szt × {fmt(g.unit_weight_kg)} kg</span>}
+                              {kind==='spakowane' && parseFloat(g.unit_weight_kg||0)>0 && (() => {
+                                const a=avail(g), w=parseFloat(g.unit_weight_kg), full=Math.floor(a/w+0.0001), rem=parseFloat((a-full*w).toFixed(3))
+                                return <span className="muted" style={{fontSize:10,display:'block'}}>{full} pełnych × {fmt(w)} kg{rem>0.001?` + ${fmt(rem)} kg`:''}</span>
+                              })()}
                             </td>
                             <td><div className="flex" style={{gap:4}}>
                               {kind==='spakowane' && canEdit && <button className="btn btn-sm btn-primary" onClick={()=>openWz(g)}>WZ</button>}
@@ -177,10 +214,55 @@ export default function MagazynWG() {
                 <td style={{fontSize:12,fontWeight:500}}>{prod}{nm&&<span className="muted" style={{fontSize:10}}> — {nm}</span>}</td>
                 <td><span className="lot" style={{fontSize:11}}>{fg.lot_code||'—'}</span></td>
                 <td style={{textAlign:'right',fontWeight:500}}>{fmt(w.quantity_kg)}</td>
-                <td>{canEdit && <button className="btn btn-sm" onClick={()=>printWzDoc(w)}>🖨 PDF</button>}</td>
+                <td><div className="flex" style={{gap:4}}>
+                  {canEdit && <button className="btn btn-sm" onClick={()=>printWzDoc(w)}>🖨 PDF</button>}
+                  {isAdmin && <button className="btn btn-sm" style={{fontSize:10,padding:'2px 7px',background:'#E6F1FB',color:'#0C447C',border:'0.5px solid #B5D4F4'}} onClick={()=>openEditWz(w)}>Edytuj</button>}
+                  {isAdmin && <button className="btn btn-sm btn-danger" style={{fontSize:10,padding:'2px 7px'}} onClick={()=>setDelWz(w)}>Usuń</button>}
+                </div></td>
               </tr>)})}
           </tbody>
         </table>
+      </div>
+
+      {/* Modal edycji WZ */}
+      <div className={`modal-overlay ${editWz?'open':''}`} onClick={e=>e.target===e.currentTarget && setEditWz(null)}>
+        <div className="modal" style={{maxWidth:540}}>
+          <div className="modal-title">Edycja WZ — {editWz?.wz_number}</div>
+          <div className="info-box" style={{marginBottom:10,fontSize:12}}>Edycja dostępna dla Admina. Zmiana ilości koryguje stan magazynowy.</div>
+          {editWzErr && <div className="err-box">{editWzErr}</div>}
+          <div className="fr">
+            <div style={{flex:2}}><label>Odbiorca</label><input value={editWzForm.recipient||''} onChange={e=>setEditWzForm(f=>({...f,recipient:e.target.value}))} /></div>
+            <div><label>Data wydania</label><input type="date" value={editWzForm.issue_date||''} onChange={e=>setEditWzForm(f=>({...f,issue_date:e.target.value}))} /></div>
+          </div>
+          <div className="fr3">
+            <div><label>Ilość (kg) *</label><input type="text" inputMode="decimal" value={editWzForm.quantity_kg||''} onChange={e=>setEditWzForm(f=>({...f,quantity_kg:e.target.value}))} /></div>
+            <div><label>Palety</label><input type="text" inputMode="numeric" value={editWzForm.pallets||''} onChange={e=>setEditWzForm(f=>({...f,pallets:e.target.value}))} /></div>
+            <div><label>Opakowań</label><input type="text" inputMode="numeric" value={editWzForm.unit_count||''} onChange={e=>setEditWzForm(f=>({...f,unit_count:e.target.value}))} /></div>
+          </div>
+          <div className="fr">
+            <div><label>Przewoźnik</label><input value={editWzForm.carrier||''} onChange={e=>setEditWzForm(f=>({...f,carrier:e.target.value}))} /></div>
+            <div><label>Uwagi</label><input value={editWzForm.notes||''} onChange={e=>setEditWzForm(f=>({...f,notes:e.target.value}))} /></div>
+          </div>
+          <div className="modal-footer">
+            <button className="btn" onClick={()=>setEditWz(null)}>Anuluj</button>
+            <button className="btn btn-primary" onClick={saveEditWz} disabled={editWzSaving}>{editWzSaving?'Zapisywanie...':'Zapisz zmiany'}</button>
+          </div>
+        </div>
+      </div>
+
+      {/* Modal usuwania WZ */}
+      <div className={`modal-overlay ${delWz?'open':''}`} onClick={e=>e.target===e.currentTarget && setDelWz(null)}>
+        <div className="modal" style={{maxWidth:440}}>
+          <div className="modal-title">Usuń WZ</div>
+          <div className="warn-box">
+            Usunąć dokument <b>{delWz?.wz_number}</b> ({fmt(delWz?.quantity_kg)} kg, odbiorca: {delWz?.recipient||'—'})?<br/><br/>
+            Wydana ilość wróci na stan magazynu wyrobu. Operacja nieodwracalna — zrób to tylko w razie pomyłki.
+          </div>
+          <div className="modal-footer">
+            <button className="btn" onClick={()=>setDelWz(null)}>Anuluj</button>
+            <button className="btn btn-danger" onClick={()=>deleteWz(delWz)}>Tak, usuń WZ</button>
+          </div>
+        </div>
       </div>
 
       {/* Modal WZ */}
